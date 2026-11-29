@@ -17,6 +17,7 @@ from mcp.client.stdio import StdioServerParameters
 from _support import e2e_prefix, gatedtrain_src
 
 from gatedtrain_agent.client import Client
+from gatedtrain_agent.mcp_server import CAMPAIGN_TOOL_NAMES, TOOL_NAMES
 
 SRC = gatedtrain_src()
 
@@ -48,7 +49,9 @@ class McpE2ETest(unittest.TestCase):
                                        env=env, cwd=str(self.tmp))
         async with McpClient(params) as mcp:
             listed = {t.name for t in (await mcp.list_tools()).tools}
-            self.assertEqual(len(listed), 9)
+            # The project tools and the four campaign tools; no tool creates, confirms or approves a campaign.
+            self.assertEqual(listed, set(TOOL_NAMES) | set(CAMPAIGN_TOOL_NAMES))
+            self.assertEqual(len(listed), 13)
 
             async def call(name: str, **args) -> dict:
                 res = await mcp.call_tool(name, args)
