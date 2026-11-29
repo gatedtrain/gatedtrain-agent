@@ -69,9 +69,15 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("0.9.0", self.text)
         self.assertRegex(self.text, r"(?i)deprecated")
 
+    def test_the_metric_is_the_persons_and_schema_choices_are_the_agents(self) -> None:
+        self.assertRegex(self.text, r"(?s)deciding metric.{0,80}person's choice, never yours")
+        self.assertIn("--scorer NAME", self.text)
+        self.assertIn("decision_schema", self.text)
+        self.assertRegex(self.text, r"within the listed values")
+
     def test_stays_a_short_skill(self) -> None:
-        # 120 lines held the 0.7.1 text; the Campaigns section of 0.2.0 adds about 26, so the bound is 140.
-        self.assertLessEqual(len(self.text.splitlines()), 140)
+        # 120 lines held the 0.7.1 text; the Campaigns section of 0.2.0 adds about 26, so the bound was 140; the 0.2.1 metric paragraph makes it 150.
+        self.assertLessEqual(len(self.text.splitlines()), 150)
 
     def test_keeps_no_machine_facts(self) -> None:
         # Engineering standards 1 and 12: no user names, absolute home paths or image digests in the text.
