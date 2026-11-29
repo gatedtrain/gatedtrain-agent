@@ -65,6 +65,7 @@ class MetricTests(_Base):
         self.assertEqual(code, EXIT_NEEDS_PERSON)
         self.assertEqual(json.loads(dec.read_text()), {"metric_confirmed": True, **METRIC})
         self.assertIn(f"gatedtrain keeper confirm {self.root} --decision {dec}", out)       # the same file
+        self.assertIn("again with the same --scorer", out)       # the rerun must carry the metric the keeper confirmed
 
     def test_a_terminal_confirmation_shows_the_chosen_metric_from_the_plan_texts(self) -> None:
         prompts = []
