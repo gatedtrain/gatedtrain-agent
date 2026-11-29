@@ -1,15 +1,17 @@
-"""`do`: walk a project's stages in order and stop, in plain words, wherever a person is needed."""
+"""`do`: walk a project's stages in order (or, with `--campaign`, a campaign's rounds) and stop, in plain words,
+wherever a person is needed."""
 
 from __future__ import annotations
 
 import json
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
 import yaml
 
-from gatedtrain_agent.client import Client, Envelope
+from gatedtrain_agent.client import Client, Envelope, shown_text
 from gatedtrain_agent.runs import RunBusy, hold
 
 EXIT_NEEDS_PERSON = 4
@@ -166,3 +168,251 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
             return _EXIT_REFUSED
         print(f"{name}: {'reused' if env.data.get('reused') else 'done'}", file=out)
     return _finish(client, root, out, gate_failed)
+
+
+# ---- `do --campaign`: walk a campaign's rounds (design 5.10, 5.11) -------------------------------------------------
+
+# One invocation needs at most three status reads: open an approved round, run its project, see it settle (then it
+# stops for the person). The cap leaves room for that and bounds a keeper whose status never moves, so the walker
+# can never loop.
+MAX_CAMPAIGN_STEPS = 6
+# The campaign states gatedtrain's keeper shows (CAMPAIGN_STATES in gatedtrain). `damaged` and any state not listed
+# here are refused: the walker acts only on states it knows.
+KNOWN_CAMPAIGN_STATES = frozenset({"awaiting_confirmation", "open", "closing", "closed", "damaged"})
+# Round states of a round that is opened and not finished; settled and abandoned rounds are finished.
+_ROUND_IN_PROGRESS = frozenset({"planned", "submitted"})
+# A round project's directory inside the campaign root: verify_campaign finds round projects only inside the root,
+# and the round number keeps each round's directory apart.
+ROUND_PROJECT_DIR = "round{n}"
+# What a round project directory must hold: gatedtrain's project file and its keeper binding (KEEPER_BINDING in
+# gatedtrain), both written by `project create --keeper`. Only their presence is checked; nothing under trust/ is read.
+ROUND_PROJECT_FILES = ("project.yaml", "trust/keeper.json")
+# The campaign rule id of gatedtrain's refusals: gatedtrain campaign_rules.RULE (AN-37).
+CAMPAIGN_RULE = "AN-37"
+# The keeper's refusal field of `round-open` when the person has not approved the round. The 0.8 keeper checks the
+# approval first, so an approval refusal says nothing about the budget or the caps.
+_APPROVAL_FIELD = (CAMPAIGN_RULE, "approval")
+# The `admit_round` refusal fields (gatedtrain campaign_rules): the campaign stops by itself (a refusal after approval).
+CAMPAIGN_STOP_FIELDS = frozenset({"max_rounds", "max_consecutive_fails", "s_wealth", "r_wealth", "gpu_hours"})
+_CAMPAIGN_PASS = "PASS"
+
+
+def _sentence(*parts: str) -> str:
+    return " ".join(parts)
+
+
+def _again(q: str) -> str:
+    return f"`gatedtrain-agent do --campaign {q}`"
+
+
+def _round_project_problem(root: Path, project: Path) -> str | None:
+    """Why `project` cannot be a round's project, or None when it is absent or a gatedtrain project bound to a keeper
+    that is a plain directory directly inside the campaign root. A link (dangling or not), a file, a directory outside
+    the root or one without the project files is refused, so the walker never runs stages somewhere else."""
+    if project.is_symlink():
+        return f"{project} is a symbolic link; a round project must be a plain directory inside the campaign root"
+    if not project.exists():
+        return None
+    if not project.is_dir():
+        return f"{project} is not a directory"
+    if project.resolve().parent != root.resolve():
+        return f"{project} is not directly inside the campaign root"
+    missing = [name for name in ROUND_PROJECT_FILES if not (project / name).is_file()]
+    if missing:
+        return f"{project} is not a gatedtrain project bound to a keeper (it has no {', '.join(missing)})"
+    return None
+
+
+def _not_a_round_project(out: TextIO, n: int, problem: str, q: str) -> int:
+    print(f"round {n}: refused", file=out)
+    print(f"  {problem}. Nothing was run. Move it out of the campaign root, then run {_again(q)} again.", file=out)
+    return _EXIT_REFUSED
+
+
+def _tool_failed(out: TextIO, name: str, result: dict) -> int:
+    """Print a campaign tool's refusal (gatedtrain's problems, or the tool's own error) and return exit 3."""
+    print(f"{name}: refused", file=out)
+    if "error" in result:
+        print(f"  {result['error']}", file=out)
+    for p in result.get("problems") or []:
+        print(f"  {p.get('rule', '')} {p.get('field', '')}: {p.get('message', '')} (fix: {p.get('fix', '')})",
+              file=out)
+    return _EXIT_REFUSED
+
+
+def _campaign_refused(out: TextIO, sentence: str) -> int:
+    print("campaign: refused", file=out)
+    print(f"  {sentence}", file=out)
+    return _EXIT_REFUSED
+
+
+def _checked_rounds(data: dict, shown: frozenset[str]) -> list[dict] | None:
+    """The status's rounds when each is `{n, state, accepted}` numbered 1, 2, ... with a shown state and a boolean
+    `accepted`; None otherwise (the walker then refuses rather than guess)."""
+    rounds = data.get("rounds")
+    if not isinstance(rounds, list):
+        return None
+    for i, r in enumerate(rounds, 1):
+        if not (isinstance(r, dict) and r.get("n") == i and r.get("state") in shown
+                and isinstance(r.get("accepted"), bool)):
+            return None
+    return rounds
+
+
+def _campaign_finish(tools, root: Path, out: TextIO) -> int:
+    """A closed campaign: print the signed report's headline; exit 0 on PASS, else 1."""
+    rep = tools.campaign_report(str(root))
+    if not rep.get("ok"):
+        return _tool_failed(out, "report", rep)
+    report = (rep.get("data") or {}).get("report")
+    headline = report.get("headline") if isinstance(report, dict) else None
+    print(f"campaign: closed, headline: {headline if headline else 'none'}", file=out)
+    print(f"  The signed report: `gatedtrain campaign report {shlex.quote(str(root))}`.", file=out)
+    return 0 if headline == _CAMPAIGN_PASS else _EXIT_NOT_PASS
+
+
+def _create_round_project(client: Client, project: Path, n: int, args: dict) -> Envelope:
+    cmd = ["project", "create", str(project), "--goal", f"{args['goal']}, round {n}", "--data", args["data"],
+           "--pipeline", args["pipeline"], "--keeper", args["keeper"]]
+    return client.call(cmd)
+
+
+def _mode_line(mode: object) -> str:
+    """One plain line for the keeper mode a campaign status showed (the tool has already checked that it is one of
+    KEEPER_MODES); a same-user keeper says what that weakens, and a status without a mode says so."""
+    if mode == "separate_user":
+        return "keeper mode: separate_user"
+    if mode == "same_user":
+        return ("keeper mode: same_user (weaker: a process under the owner's account can read the sealed data and "
+                "the signing key)")
+    return "keeper mode: not shown by this gatedtrain"
+
+
+def walk_campaign(client: Client, root: Path, *, project_args: dict | None,
+                  ask: Callable[[str], str] | None, out: TextIO) -> int:
+    """Walk a campaign's rounds and stop wherever a person is needed. Exit 0 when the closed campaign's headline is
+    PASS, 1 when it is not, 3 on a refusal, 4 when a person is needed (every round start, every `needs_user`).
+
+    Each step starts from `campaign status`, so an interrupted run resumes from what the keeper shows. The walker
+    only reads the campaign, opens a round the person approved and runs that round's project; confirming, approving,
+    abandoning and closing are the person's. It never accepts an inconclusive data size. A round that ends in this
+    invocation stops the walker: whether another round starts is the person's decision. `project_args` (goal, data,
+    pipeline, keeper) is used only to create the next round's project inside the root; a round project that is a link,
+    not a directory, outside the root or not a keeper-bound gatedtrain project is refused before any stage runs.
+
+    Recorded decision: the walker never closes a campaign (it has no close option and never calls `campaign_close`);
+    the person closes with `gatedtrain campaign close`, and a later `do --campaign` on the closed campaign reads its
+    signed report: exit 0 when the headline is PASS, 1 otherwise. It shows no round cost either: the A1 tools have no
+    round-plan view, and the person's `gatedtrain campaign approve` shows the round's GPU estimate."""
+    from gatedtrain_agent.mcp_server import SHOWN_ROUND_STATES, Tools
+
+    root = Path(root)
+    q = shlex.quote(str(root))                        # the root as printed inside a command the person may paste
+    tools = Tools(client)
+    finished: int | None = None                       # the round this invocation ran to its end
+    mode: str | None = None                           # the keeper mode the latest status showed (AN-27)
+
+    def stop(name: str, summary: str, *lines: str) -> int:
+        """A stop for the person, with the observed keeper mode as its last line when the status showed one."""
+        return _needs_person(out, name, summary, *lines, _mode_line(mode))
+
+    for _ in range(MAX_CAMPAIGN_STEPS):
+        st = tools.campaign_status(str(root))
+        if not st.get("ok"):
+            return _tool_failed(out, "status", st)
+        data = st.get("data") or {}
+        mode = data.get("keeper_mode")
+        state = data.get("state")
+        if state not in KNOWN_CAMPAIGN_STATES or state == "damaged":
+            what = ("its signed records cannot be adopted, so every step is refused; restore the campaign "
+                    "directory from a backup" if state == "damaged" else
+                    "this walker does not know that state; update gatedtrain-agent")
+            return _campaign_refused(out, f"The keeper shows the campaign as {shown_text(state)!r}: {what}. "
+                                     "Nothing was run.")
+        rounds = _checked_rounds(data, SHOWN_ROUND_STATES)
+        if rounds is None:
+            return _campaign_refused(out, "The campaign status lists its rounds in a shape this walker does not "
+                                     "know; nothing was run.")
+        if state == "closed":
+            return _campaign_finish(tools, root, out)
+        if state == "awaiting_confirmation":
+            return stop("campaign", "", _sentence(
+                f"The campaign is not confirmed yet. Run `gatedtrain campaign confirm {q}` yourself, then run",
+                f"{_again(q)} again."))
+        if state == "closing":
+            return stop("campaign", "", _sentence(
+                f"The campaign's close has not finished. Run `gatedtrain campaign close {q}` yourself to finish",
+                "it."))
+        busy = [r for r in rounds if r["state"] in _ROUND_IN_PROGRESS]
+        if busy:
+            n, shown = busy[0]["n"], busy[0]["state"]
+            project = root / ROUND_PROJECT_DIR.format(n=n)
+            if finished == n:
+                return _campaign_refused(out, f"Round {n} still shows {shown} after its project finished; nothing "
+                                         "more was run.")
+            problem = _round_project_problem(root, project)
+            if problem:
+                return _not_a_round_project(out, n, problem, q)
+            if not project.is_dir():
+                return stop(f"round {n}", "", _sentence(
+                    f"Round {n} is open, but its project is not at {project}. Run its stages with",
+                    "`gatedtrain-agent do <its project>`, then run", f"{_again(q)} again."))
+            if shown == "planned":
+                # The keeper returns the stored round for the same project and refuses any other one, so this
+                # checks that the directory is the round's enrolled project before anything runs.
+                opened = tools.campaign_round_open(str(root), str(project))
+                if not opened.get("ok"):
+                    return _tool_failed(out, f"round {n}", opened)
+            print(f"round {n}: running {project}", file=out)
+            code = walk(client, project, accept_inconclusive=False, ask=ask, out=out)
+            if code not in (0, _EXIT_NOT_PASS):
+                if code == EXIT_NEEDS_PERSON:
+                    print(f"  {_mode_line(mode)}", file=out)
+                return code
+            finished = n
+            continue
+        if finished is not None:
+            last = rounds[finished - 1]
+            told = "accepted." if last["accepted"] else \
+                "not accepted. A round that is not accepted is an answer, not a reason to retry."
+            return stop(f"round {finished}", "", _sentence(
+                f"Round {finished} is finished: {told} Whether to start round {len(rounds) + 1} is your decision:",
+                f"approve it with `gatedtrain campaign approve {q}` and run {_again(q)} again, or close the",
+                f"campaign with `gatedtrain campaign close {q}`."))
+        n = len(rounds) + 1
+        project = root / ROUND_PROJECT_DIR.format(n=n)
+        problem = _round_project_problem(root, project)
+        if problem:
+            return _not_a_round_project(out, n, problem, q)
+        if not project.exists():
+            if project_args is None:
+                return stop(f"round {n}", "", _sentence(
+                    f"Round {n} needs a round project. Run {_again(q)} again with --goal, --data, --pipeline and",
+                    "--keeper (the round's pipeline, for example the text pack's campaign-round pipeline, and the",
+                    "campaign's keeper); the round number is added to the goal."))
+            env = _create_round_project(client, project, n, project_args)
+            if not env.ok:
+                print(f"round {n}: refused", file=out)
+                _print_problems(env, out)
+                return _EXIT_REFUSED
+            print(f"round {n}: project created at {project}", file=out)
+        opened = tools.campaign_round_open(str(root), str(project))
+        if opened.get("ok"):
+            print(f"round {n}: opened", file=out)
+            continue
+        problems = opened.get("problems") or []
+        if any((p.get("rule"), p.get("field")) == _APPROVAL_FIELD for p in problems):
+            return stop(f"round {n}", "", _sentence(
+                f"Round {n} needs your approval before it starts. Run `gatedtrain campaign approve {q}` yourself",
+                "(it shows the round's plan and GPU estimate; if it refuses for the caps or the budget, close the",
+                "campaign",
+                f"with `gatedtrain campaign close {q}` instead), then run", f"{_again(q)} again."))
+        stops = sorted({p.get("field") for p in problems if p.get("rule") == CAMPAIGN_RULE
+                        and p.get("field") in CAMPAIGN_STOP_FIELDS})
+        if stops:
+            return stop(f"round {n}", "", _sentence(
+                f"The keeper admits no further round ({', '.join(stops)}). Closing is your decision: run",
+                f"`gatedtrain campaign close {q}` yourself."))
+        return _tool_failed(out, f"round {n}", opened)
+    return _campaign_refused(out, f"stopped after {MAX_CAMPAIGN_STEPS} steps without the campaign moving on; "
+                             f"nothing more was run. Check `gatedtrain campaign status {q}`.")

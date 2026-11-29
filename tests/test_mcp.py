@@ -16,7 +16,7 @@ from _support import write_fake_cli
 
 from gatedtrain_agent import runs
 from gatedtrain_agent.client import Client
-from gatedtrain_agent.mcp_server import TOOL_NAMES, Tools, build_server
+from gatedtrain_agent.mcp_server import CAMPAIGN_TOOL_NAMES, TOOL_NAMES, Tools, build_server
 
 FAKE = """
     sub = argv[argv.index("project") + 1]
@@ -171,10 +171,11 @@ class McpToolsTest(unittest.TestCase):
     def test_tools_list_exact(self) -> None:
         server = build_server(self.client)
         names = {t.name for t in asyncio.run(server.list_tools())}
-        self.assertEqual(names, set(TOOL_NAMES))
-        self.assertEqual(len(names), 9)
-        self.assertEqual(names, {"project_create", "project_status", "stage_plan", "stage_run", "stage_wait",
-                                 "project_report", "job_list", "job_logs", "job_cancel"})
+        self.assertEqual(names, set(TOOL_NAMES) | set(CAMPAIGN_TOOL_NAMES))
+        self.assertEqual(len(names), 13)
+        self.assertEqual(names - set(CAMPAIGN_TOOL_NAMES),
+                         {"project_create", "project_status", "stage_plan", "stage_run", "stage_wait",
+                          "project_report", "job_list", "job_logs", "job_cancel"})
 
     def test_skill_path_exists_and_names_tools(self) -> None:
         from gatedtrain_agent import cli

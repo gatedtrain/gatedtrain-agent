@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -14,6 +15,13 @@ PREFIX_ENV = "GATEDTRAIN_AGENT_CLI"
 RESULT_SCHEMA = "gatedtrain.cli_result"
 TIMEOUT_EXIT = 124
 INTERRUPT_GRACE_SECONDS = 5.0
+
+
+
+def shown_text(value: object, limit: int = 32) -> str:
+    """A value of a result that is printed back: a short string of a fixed character set (letters, digits and `_.-`;
+    anything else becomes `?`), never the raw text."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "?", str(value))[:limit]
 
 
 @dataclass(frozen=True)

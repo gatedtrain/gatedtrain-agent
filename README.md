@@ -8,7 +8,7 @@ There are two drivers and one skill:
 
 - `gatedtrain-agent do <root>` walks a project's stages in pipeline order and stops, in plain words, where a person is
   needed.
-- `gatedtrain-agent mcp` serves nine MCP tools over stdio, so an MCP client such as Claude Code can create, plan, run,
+- `gatedtrain-agent mcp` serves nine project tools and four campaign tools over stdio, so an MCP client such as Claude Code can create, plan, run,
   wait on, inspect and report a project.
 - An operator skill (a `SKILL.md`) tells an agent how to use the tools and when to stop and ask the person.
 
@@ -91,6 +91,33 @@ It stops with exit 4 in these cases:
 
     Then run `gatedtrain-agent do <root>` again; stages that are done are skipped.
 
+### `do --campaign`: a campaign's rounds
+
+```sh
+gatedtrain-agent do --campaign <root> [--goal "..." --data data.jsonl --pipeline campaign-round.yaml --keeper <socket>]
+```
+
+`<root>` is a campaign directory (campaign commands first ship with gatedtrain 0.8; the probe only checks that `campaign --help` runs, it does not compare versions; the status of 0.8 includes the keeper mode). Each step starts from `campaign status`, so a
+stopped run resumes where the keeper says it is; one run takes at most 6 steps (`MAX_CAMPAIGN_STEPS`), then refuses
+rather than loop. With the four options it creates the next round's project at `<root>/round<n>`, with the round
+number added to the goal. A `round<n>` that is a link, a file, a directory outside the root or not a gatedtrain
+project bound to a keeper is refused (exit 3) before any stage runs. It opens the round only when you approved it,
+then runs that project's stages as `do` does. It never runs `campaign create`, `confirm`, `approve`, `add-regression`
+or `abandon`, and it never accepts an inconclusive data size. It stops with exit 4 at every round start that needs
+your approval, after every round (accepted or not: whether to go on is yours), at a `needs_user`, when the keeper
+admits no further round (caps, alpha or GPU budget: closing is yours), and before confirmation. It exits 3 on a
+refusal and on a `damaged` or unknown campaign state. Each exit 4 ends with the keeper mode the status showed, as one
+line (`keeper mode: ...`, or `keeper mode: not shown by this gatedtrain` when the status has none); a same-user keeper means the sealed data is not protected from the person's own account, so the
+guarantee is weaker. A round project made before your approval stays in the root for
+the next run; the keeper takes in no data for it before the round opens.
+
+Recorded decisions. `do --campaign` never closes a campaign: it has no close option and never calls the close tool.
+You close with `gatedtrain campaign close <root>`; a later `do --campaign` on the closed campaign reads the signed
+report and exits 0 when the headline is PASS, else 1. The design asks `do --campaign` to print what a round will run
+and cost; the agent's tools have no round-plan view, and a tool for it would sit next to a person-only step, so
+instead the stop at a round start tells you to run `gatedtrain campaign approve <root>`, which shows the round's GPU
+estimate before you approve (if it refuses for the caps or the budget, the stop tells you to close instead).
+
 ## MCP server
 
 Register the server with Claude Code (any MCP client that starts a stdio server works the same way):
@@ -113,6 +140,27 @@ All paths must be absolute. Each tool returns JSON: gatedtrain's envelope (`ok`,
 | `job_list(root)` | List the project's jobs. |
 | `job_logs(root, job_id, tail?)` | Logs of one job. |
 | `job_cancel(root, job_id)` | Cancel one job. |
+| `campaign_status(root)` | A campaign's state, rounds (one accepted bit each), caps, alpha wealth, GPU hours (used, and a `gpu` block with budget, used, driver-reported, keeper, left and the rounds whose driver hours were not reported), the keeper mode (`keeper_mode`, `modes_seen`), chain head. An allowlisted projection. |
+| `campaign_round_open(root, project)` | Open the round the person approved, for a project directory; also an allowlisted projection (with `keeper_mode`). |
+| `campaign_report(root)` | The closed campaign's signed report. |
+| `campaign_close(root, final_model)` | Close the campaign with the final model's record file; returns the signed report. |
+
+`campaign_status` shows the keeper mode (`keeper_mode`, `modes_seen`): a same-user keeper means the sealed data is not protected from the person's own account, so the guarantee is weaker.
+
+The campaign tools wrap `gatedtrain campaign ...` and need a gatedtrain that has that command group (campaign commands first ship with gatedtrain 0.8; the probe only checks that `campaign --help` runs, it does not compare versions; the status of 0.8 includes the keeper mode;
+this package's own pin is unchanged and still names 0.5, so an owner must widen it before the tools work with a
+pinned install). With an older gatedtrain each campaign tool fails with a plain message. `root` is a campaign
+directory (it holds `campaign.json`). There is no tool for `campaign create`, `confirm`, `approve`,
+`add-regression` or the close waivers (`--abandon-pending`, `--skip-closing-test`): those are the person's steps.
+`campaign_status` and `campaign_round_open` return an allowlisted projection (design 5.5): only the fields named in
+`STATUS_SCHEMA` and `ROUND_OPEN_SCHEMA` (matched by exact key name at its path, so `used` passes only inside `gpu`; `keeper_mode` and `modes_seen` must hold `separate_user` or `same_user`, nothing else; and only the round states
+planned, submitted, settled and abandoned). A result with any other key fails closed with a plain message that names
+the key and returns no data; there is no score in these results only because of that list, which must be re-checked
+against gatedtrain's status shape before each release. The `problems` and `warnings` of every campaign result are
+passed as the keeper wrote them (a rule, a field and a fix); keeping statistics out of them is the keeper's
+responsibility, and this server does not filter free text. `campaign_report` and `campaign_close` return the signed
+report of the closed campaign unfiltered: it is the one place effect, interval and power appear. `final_model` must be
+a readable file (its content is the keeper's business).
 
 Checks the server makes before it calls gatedtrain:
 

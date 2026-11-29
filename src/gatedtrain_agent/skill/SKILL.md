@@ -29,6 +29,8 @@ All paths are absolute. A relative or missing `root` is refused.
 - `stage_wait(root, stage, wait_seconds=60)`: keep waiting for a started stage until it returns the finished result.
 - `project_report(root)`: the final report.
 - `job_list(root)`, `job_logs(root, job_id, tail?)`, `job_cancel(root, job_id)`: inspect or stop a job.
+- Campaigns (rules in the Campaigns section): `campaign_status(root)`, `campaign_round_open(root, project)`,
+  `campaign_close(root, final_model)`, `campaign_report(root)`. There is no tool to create, confirm or approve one.
 
 ## Order of work
 
@@ -90,6 +92,30 @@ The keeper's mode is observed by gatedtrain (never set by an option) and is prin
   person starts it. Never write these files or raise a bound.
 - The `GATEDTRAIN_EXT_*` variables and a pack's runtime variables are deprecated and removed in 0.9.0; `ext-*`
   commands print a notice naming the host file key that replaces each. If you see one, tell the person.
+
+## Campaigns
+
+A campaign runs several rounds against one sealed test. `<root>` is the campaign root. Everything below is on top of
+the rules for projects.
+
+- Never loop without `campaign_status`: call it before every step and act only on what it shows. It shows an
+  allowlisted view (round states, caps, GPU hours, alpha figures); if it fails on an unknown field, tell the person.
+  `campaign_status` shows the keeper mode: a same-user keeper means the sealed data is not protected from the person's
+  own account, so the guarantee is weaker; say so when you report.
+- Stop at every `needs_user`, and whenever a round is not approved. Ask the person; do not work around it.
+- The person runs `campaign confirm` and `campaign approve`. The person also runs `campaign create`,
+  `campaign add-regression`, an abandon, and any waiver at the closing test. You have no tool for these and never run
+  them yourself. Approval is per round: wait for it before `campaign_round_open`.
+- Make each round project inside `<root>` and put the round number in its goal. Run it with the project tools; its
+  report step runs the regression check itself.
+- Per round you learn only whether it was accepted or not, plus its state and the alpha figures. A round that is not
+  accepted is an answer, not a reason to retry. Do not open another round to find out why. The person decides how to go
+  on. The campaign stops by itself at its caps (`max_rounds`, `max_consecutive_fails`; the person sets them at create).
+- Never read `<root>/trust` or anything else the keeper holds.
+- Close with `campaign_close(root, final_model)` only when the person says so. `final_model` is the absolute path of
+  the final model's record file. The closing test runs once, at close.
+- Quote numbers only from `campaign_report`. The closed report is the one place that shows the closing result; before
+  it exists, do not estimate or guess a score.
 
 ## Never
 
