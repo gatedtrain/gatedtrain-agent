@@ -183,7 +183,7 @@ class McpToolsTest(unittest.TestCase):
         self.assertTrue(path.is_absolute() and path.is_file())
         text = path.read_text()
         self.assertTrue(text.startswith("---\nname: gatedtrain-operator\ndescription: "))
-        self.assertLessEqual(len(text.splitlines()), 120)
+        self.assertLessEqual(len(text.splitlines()), 140)
         for name in TOOL_NAMES:
             self.assertIn(name, text)
         for line in text.splitlines():

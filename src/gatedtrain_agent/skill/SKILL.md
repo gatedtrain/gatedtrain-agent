@@ -7,7 +7,7 @@ description: Drive a gatedtrain project through its MCP tools and stop for the p
 
 gatedtrain turns a goal, a data file and a pipeline into a trained model with a verdict (PASS, FAIL or INCONCLUSIVE)
 that it computes itself from a sealed test, a pre-registered metric and a budget. You drive it; you do not judge it.
-The person makes every trust decision. This text matches gatedtrain 0.7.1 and gatedtrain-pack-vlm-clevr 0.3.1; read
+The person makes every trust decision. This text matches gatedtrain 0.8 and gatedtrain-pack-vlm-clevr 0.3.1; read
 what a newer release prints before relying on a detail here.
 
 ## Setup (once, by the person)

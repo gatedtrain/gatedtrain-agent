@@ -18,7 +18,7 @@ RULE_PERSON_STEPS = "The person runs `campaign confirm` and `campaign approve`"
 RULE_KEEPER_MODE = "`campaign_status` shows the keeper mode"
 RULE_SAME_USER_WEAKER = "a same-user keeper means the sealed data is not protected from the person's own account"
 PERSON_ONLY_COMMANDS = ("campaign create", "add-regression", "abandon", "waiver")
-MAX_SKILL_LINES = 120  # same cap as test_mcp.test_skill_path_exists_and_names_tools
+MAX_SKILL_LINES = 140  # same cap as test_mcp.test_skill_path_exists_and_names_tools (120 held the 0.7.1 text)
 
 
 def _text() -> str:

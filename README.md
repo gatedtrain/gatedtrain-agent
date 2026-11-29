@@ -1,6 +1,6 @@
 # gatedtrain-agent
 
-Drivers for [gatedtrain](https://github.com/gatedtrain/gatedtrain) AI-native projects (`gatedtrain>=0.5,<0.6`). They
+Drivers for [gatedtrain](https://github.com/gatedtrain/gatedtrain) AI-native projects (`gatedtrain>=0.8,<0.9`). They
 let an AI agent, or a person, run a project from the first stage to the report. The drivers themselves offer no
 way to weaken a gate. Some checks here are cooperative; see "What gatedtrain guarantees" below.
 
@@ -45,10 +45,10 @@ The package is not on PyPI yet. Install it from this repository at a release tag
 the `gatedtrain` you use:
 
 ```sh
-pip install "gatedtrain-agent @ git+https://github.com/gatedtrain/gatedtrain-agent@v0.1.1"
+pip install "gatedtrain-agent @ git+https://github.com/gatedtrain/gatedtrain-agent@v0.2.0"
 ```
 
-This installs `gatedtrain>=0.5,<0.6`, the MCP Python SDK (`mcp>=2.3,<3`) and `pyyaml>=6`.
+This installs `gatedtrain>=0.8,<0.9`, the MCP Python SDK (`mcp>=2.3,<3`) and `pyyaml>=6`.
 CPython 3.12 or 3.13, Linux.
 
 The drivers run `python -m gatedtrain` with their own interpreter. To use another command, set
@@ -148,8 +148,7 @@ All paths must be absolute. Each tool returns JSON: gatedtrain's envelope (`ok`,
 `campaign_status` shows the keeper mode (`keeper_mode`, `modes_seen`): a same-user keeper means the sealed data is not protected from the person's own account, so the guarantee is weaker.
 
 The campaign tools wrap `gatedtrain campaign ...` and need a gatedtrain that has that command group (campaign commands first ship with gatedtrain 0.8; the probe only checks that `campaign --help` runs, it does not compare versions; the status of 0.8 includes the keeper mode;
-this package's own pin is unchanged and still names 0.5, so an owner must widen it before the tools work with a
-pinned install). With an older gatedtrain each campaign tool fails with a plain message. `root` is a campaign
+this package's pin is `gatedtrain>=0.8,<0.9`, so a pinned install always has them). With an older gatedtrain each campaign tool fails with a plain message. `root` is a campaign
 directory (it holds `campaign.json`). There is no tool for `campaign create`, `confirm`, `approve`,
 `add-regression` or the close waivers (`--abandon-pending`, `--skip-closing-test`): those are the person's steps.
 `campaign_status` and `campaign_round_open` return an allowlisted projection (design 5.5): only the fields named in
@@ -224,6 +223,27 @@ Cooperative, that is, kept by what this package does and not enforced against a 
 
 ## Changes
 
+### 0.2.0
+
+Campaign tools, for gatedtrain 0.8. The pin changes: the package now needs `gatedtrain>=0.8,<0.9` (0.1.x pinned
+gatedtrain 0.5), so it no longer installs next to gatedtrain 0.5 to 0.7; upgrade the keeper and the clients
+together (a 0.7.x client does not know a 0.8 keeper's guarantee text).
+
+- Four MCP tools: `campaign_status`, `campaign_round_open`, `campaign_close` and `campaign_report` (see "Campaigns"
+  above). There is no tool to create, confirm or approve a campaign, or to abandon a round or waive the closing test:
+  those are the person's steps.
+- `campaign_status` and `campaign_round_open` return an allowlisted projection of the CLI's JSON (exact keys, checked
+  by path); a field outside the allowlist, or a value of the wrong shape, is refused with a message that names the
+  field slot and never echoes the value. The result of the campaign's own checks is read, never a score.
+- `do --campaign ROOT` walks a campaign (status, then the next step) and stops at every step that belongs to the person
+  (approval, confirmation, close); it states the keeper mode on every stop.
+- The operator skill describes the campaign rules and matches gatedtrain 0.8 (and the VLM pack 0.3.1 facts it
+  already carried).
+- CI tests against gatedtrain v0.8.0. The end-to-end tests of the earlier tools need a gatedtrain checkout and are
+  skipped without `GATEDTRAIN_SRC`; the campaign tools and the walker are covered by tests with a fake `gatedtrain`
+  (their input shapes were checked against output captured from a private same-user gatedtrain 0.8 keeper). No campaign
+  has been run through these tools against a separate-user keeper.
+
 ### 0.1.1
 
 Fixes five run-lock edge cases:
@@ -243,11 +263,11 @@ First release: the `do` command, the MCP server and the operator skill.
 
 ## Tests
 
-CPU only. The end-to-end tests need a checkout of gatedtrain at the v0.5.0 tag (they use its test harness and
+CPU only. The end-to-end tests need a checkout of gatedtrain at the v0.8.0 tag (they use its test harness and
 synthetic pipeline, which are not in the wheel); without `GATEDTRAIN_SRC` they are skipped and say so.
 
 ```sh
-pip install -e . "gatedtrain==0.5.0"
+pip install -e . "gatedtrain==0.8.0"
 GATEDTRAIN_SRC=/path/to/gatedtrain python -m unittest discover -s tests -t tests -v
 ```
 

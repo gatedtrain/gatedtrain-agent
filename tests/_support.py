@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def gatedtrain_src() -> Path | None:
-    """The gatedtrain v0.5.0 checkout named by GATEDTRAIN_SRC, or None when unset or missing."""
+    """The gatedtrain v0.8.0 checkout named by GATEDTRAIN_SRC, or None when unset or missing."""
     raw = os.environ.get("GATEDTRAIN_SRC")
     if not raw:
         return None

@@ -1,6 +1,6 @@
-"""The packaged operator skill states the gatedtrain 0.7.1 and VLM pack 0.3.1 facts an operator needs.
+"""The packaged operator skill states the gatedtrain 0.8 and VLM pack 0.3.1 facts an operator needs.
 
-Each test names the claim it pins; the claims were checked against the gatedtrain v0.7.1 docs and code and the
+Each test names the claim it pins; the claims were checked against the gatedtrain v0.7.1 docs and code (and the campaign text against 0.8.0) and the
 gatedtrain-pack-vlm-clevr v0.3.1 README and source (see the commit message).
 """
 
@@ -22,7 +22,8 @@ class SkillTextTest(unittest.TestCase):
         self.text = _skill()
 
     def test_names_the_versions_it_describes(self) -> None:
-        self.assertIn("gatedtrain 0.7.1", self.text)
+        self.assertIn("gatedtrain 0.8", self.text)
+        self.assertNotIn("gatedtrain 0.7.1", self.text)
         self.assertIn("gatedtrain-pack-vlm-clevr 0.3.1", self.text)
 
     def test_registered_greedy_decoding(self) -> None:
@@ -62,7 +63,8 @@ class SkillTextTest(unittest.TestCase):
         self.assertRegex(self.text, r"(?i)deprecated")
 
     def test_stays_a_short_skill(self) -> None:
-        self.assertLessEqual(len(self.text.splitlines()), 120)
+        # 120 lines held the 0.7.1 text; the Campaigns section of 0.2.0 adds about 26, so the bound is 140.
+        self.assertLessEqual(len(self.text.splitlines()), 140)
 
     def test_keeps_no_machine_facts(self) -> None:
         # Engineering standards 1 and 12: no user names, absolute home paths or image digests in the text.
