@@ -238,9 +238,11 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
             continue
         if not env.ok:
             if keeper and any(p.get("rule") == "AN-18" for p in env.problems):
+                again = (["Then run `gatedtrain-agent do` again with the same --scorer, --scorer-param and --margin."]
+                         if metric is not None else [])
                 return _needs_person(out, name, summary, *env.problem_lines(),
                                      "The keeper must confirm this metric. Run:",
-                                     f"gatedtrain keeper confirm {root} --decision {path}")
+                                     f"gatedtrain keeper confirm {root} --decision {path}", *again)
             print(f"{name}: refused", file=out)
             _print_problems(env, out)
             return _EXIT_REFUSED
