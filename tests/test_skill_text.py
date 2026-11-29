@@ -26,6 +26,13 @@ class SkillTextTest(unittest.TestCase):
         self.assertNotIn("gatedtrain 0.7.1", self.text)
         self.assertIn("gatedtrain-pack-vlm-clevr 0.3.1", self.text)
 
+    def test_says_the_vlm_pack_facts_are_older_than_the_pin(self) -> None:
+        # The VLM pack releases (0.3.1, 0.3.2) still pin gatedtrain below 0.8: the skill must not imply a working pair.
+        self.assertRegex(self.text, r"(?is)gatedtrain-pack-vlm-clevr 0\.3\.1.{0,200}pin.{0,60}below 0\.8")
+
+    def test_the_numbers_rule_names_both_reports(self) -> None:
+        self.assertRegex(self.text, r"(?i)never quote numbers except from `project_report`.{0,80}`campaign_report`")
+
     def test_registered_greedy_decoding(self) -> None:
         for needle in ("decoding: greedy", "temperature 0", "one evaluation seed", "K=1", "max_num_seqs=1", "AN-26"):
             self.assertIn(needle, self.text)

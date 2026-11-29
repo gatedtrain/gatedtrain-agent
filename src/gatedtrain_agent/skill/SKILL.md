@@ -7,8 +7,9 @@ description: Drive a gatedtrain project through its MCP tools and stop for the p
 
 gatedtrain turns a goal, a data file and a pipeline into a trained model with a verdict (PASS, FAIL or INCONCLUSIVE)
 that it computes itself from a sealed test, a pre-registered metric and a budget. You drive it; you do not judge it.
-The person makes every trust decision. This text matches gatedtrain 0.8 and gatedtrain-pack-vlm-clevr 0.3.1; read
-what a newer release prints before relying on a detail here.
+The person makes every trust decision. This text matches gatedtrain 0.8. Its facts about the VLM pack are those of gatedtrain-pack-vlm-clevr 0.3.1 and 0.3.2,
+which still pin gatedtrain below 0.8: re-check them when a pack release for 0.8 ships. Read what a newer release prints
+before relying on a detail here.
 
 ## Setup (once, by the person)
 
@@ -122,7 +123,7 @@ the rules for projects.
 - Never read or write anything under `<root>/trust/`.
 - Never run `keeper confirm`, `setup` or anything with sudo.
 - Never edit the pipeline, the data or a stage's output to change a result.
-- Never quote numbers except from `project_report`. Do not estimate or round them up.
+- Never quote numbers except from `project_report` (for a campaign, `campaign_report`). Do not estimate or round them up.
 
 ## Results
 

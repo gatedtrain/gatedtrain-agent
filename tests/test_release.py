@@ -53,6 +53,13 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotIn(stale, text, stale)
         self.assertIn("gatedtrain==0.8.0", text)
 
+    def test_readme_does_not_overclaim_the_pin_or_the_stops(self) -> None:
+        text = _read("README.md")
+        self.assertNotIn("a pinned install always has them", text)
+        self.assertNotIn("states the keeper mode on every stop.", text)
+        self.assertIn("every stop that waits for the person", text)
+        self.assertIn("still pin gatedtrain below 0.8", text)
+
     def test_test_support_names_the_0_8_0_checkout(self) -> None:
         self.assertNotIn("v0.5.0", _read("tests/_support.py"))
 

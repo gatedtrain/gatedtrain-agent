@@ -148,7 +148,7 @@ All paths must be absolute. Each tool returns JSON: gatedtrain's envelope (`ok`,
 `campaign_status` shows the keeper mode (`keeper_mode`, `modes_seen`): a same-user keeper means the sealed data is not protected from the person's own account, so the guarantee is weaker.
 
 The campaign tools wrap `gatedtrain campaign ...` and need a gatedtrain that has that command group (campaign commands first ship with gatedtrain 0.8; the probe only checks that `campaign --help` runs, it does not compare versions; the status of 0.8 includes the keeper mode;
-this package's pin is `gatedtrain>=0.8,<0.9`, so a pinned install always has them). With an older gatedtrain each campaign tool fails with a plain message. `root` is a campaign
+this package's pin is `gatedtrain>=0.8,<0.9`, so a default install has them). With an older gatedtrain each campaign tool fails with a plain message. `root` is a campaign
 directory (it holds `campaign.json`). There is no tool for `campaign create`, `confirm`, `approve`,
 `add-regression` or the close waivers (`--abandon-pending`, `--skip-closing-test`): those are the person's steps.
 `campaign_status` and `campaign_round_open` return an allowlisted projection (design 5.5): only the fields named in
@@ -236,9 +236,9 @@ together (a 0.7.x client does not know a 0.8 keeper's guarantee text).
   by path); a field outside the allowlist, or a value of the wrong shape, is refused with a message that names the
   field slot and never echoes the value. The result of the campaign's own checks is read, never a score.
 - `do --campaign ROOT` walks a campaign (status, then the next step) and stops at every step that belongs to the person
-  (approval, confirmation, close); it states the keeper mode on every stop.
-- The operator skill describes the campaign rules and matches gatedtrain 0.8 (and the VLM pack 0.3.1 facts it
-  already carried).
+  (approval, confirmation, close); it states the keeper mode on every stop that waits for the person.
+- The operator skill describes the campaign rules and matches gatedtrain 0.8 (and the VLM pack 0.3.1 and 0.3.2 facts it
+  already carried, which still pin gatedtrain below 0.8).
 - CI tests against gatedtrain v0.8.0. The end-to-end tests of the earlier tools need a gatedtrain checkout and are
   skipped without `GATEDTRAIN_SRC`; the campaign tools and the walker are covered by tests with a fake `gatedtrain`
   (their input shapes were checked against output captured from a private same-user gatedtrain 0.8 keeper). No campaign
