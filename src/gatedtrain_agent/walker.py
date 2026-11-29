@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 import yaml
 
@@ -79,9 +79,68 @@ def _busy(out: TextIO, exc: RunBusy) -> int:
     return _EXIT_REFUSED
 
 
+# Decision keys that only the person sets (T3): the metric confirmation, an inconclusive data size and a rerun.
+PERSON_ONLY_KEYS = frozenset({"metric_confirmed", "accept_inconclusive", "rerun"})
+# Stage types of gatedtrain's trust stages: their decisions are the person's, never a `--decisions` entry.
+TRUST_STAGE_TYPES = frozenset({"intake_seal", "preregister", "evaluate_sealed", "gate", "report"})
+
+
+def _stage_types(root: Path) -> dict[str, str]:
+    """`{stage name: stage type}` from the project's own pipeline.yaml (empty when unreadable)."""
+    try:
+        raw = yaml.safe_load((root / "pipeline.yaml").read_text(encoding="utf-8"))
+        return {s["name"]: s.get("stage", s["name"]) for s in raw["stages"] if isinstance(s, dict) and "name" in s}
+    except (OSError, yaml.YAMLError, KeyError, TypeError):
+        return {}
+
+
+def _decision_problems(root: Path, stages: dict, decisions: Mapping[str, Any]) -> list[str]:
+    """Why a `--decisions` document is refused, before any stage runs: an unknown stage, a trust stage, a value that
+    is not an object, a person-only key."""
+    types = _stage_types(root)
+    out: list[str] = []
+    for name, decision in decisions.items():
+        if name not in stages:
+            out.append(f"--decisions names {name!r}, which is not a stage of this project")
+        elif name in TRUST_STAGE_TYPES or types.get(name) in TRUST_STAGE_TYPES:
+            out.append(f"--decisions names the trust stage {name!r}: its decision is the person's (use --scorer, "
+                       "--margin and the typed confirmation)")
+        if not isinstance(decision, dict):
+            out.append(f"the --decisions entry for {name!r} is not an object")
+        else:
+            bad = sorted(PERSON_ONLY_KEYS & set(decision))
+            if bad:
+                out.append(f"the --decisions entry for {name!r} sets {', '.join(bad)}, which only the person sets")
+    return out
+
+
+def _metric_problem(metric: Mapping[str, Any], choices: Any) -> str | None:
+    """None when the plan offers the scorer of `metric`; else why not. The offer is gatedtrain's own list."""
+    offered = choices.get("available_scorers") if isinstance(choices, dict) else None
+    if not isinstance(offered, dict) or metric.get("scorer") not in offered:
+        names = ", ".join(sorted(offered)) if isinstance(offered, dict) else "none listed"
+        return f"the scorer {metric.get('scorer')!r} is not one the plan offers ({names})"
+    return None
+
+
+def _print_chosen_metric(metric: Mapping[str, Any], choices: dict, out: TextIO) -> None:
+    """The metric the person chose on the command line, in gatedtrain's own words for the scorer. The plan sentence
+    above it was written for the default metric and does not describe this choice."""
+    params = metric.get("scorer_params") or {}
+    print(f"Chosen metric (from your command line): {metric['scorer']}: {choices['available_scorers'][metric['scorer']]}"
+          + (f"; parameters {json.dumps(params, sort_keys=True)}" if params else "")
+          + (f"; margin {metric['margin']:g}" if "margin" in metric else ""), file=out)
+    print("The plan sentence above does not describe this choice; the registration will use it.", file=out)
+
+
 def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
-         ask: Callable[[str], str] | None, out: TextIO) -> int:
+         ask: Callable[[str], str] | None, out: TextIO, metric: Mapping[str, Any] | None = None,
+         decisions: Mapping[str, Any] | None = None) -> int:
     """Run every stage that is not done, in pipeline order. Exit 0 PASS, 1 not PASS, 3 refused, 4 person needed.
+
+    `metric` (`{scorer, scorer_params?, margin?}`, from the person's command line) joins the `preregister` decision
+    next to the confirmation; `decisions` (`{stage: decision}`, from the person's file) are passed to those stages
+    when they run. Neither can carry a person-only key or reach a trust stage.
 
     Each `project run` holds the project's run lock, so no background run can start beside it."""
     root = Path(root)
@@ -91,6 +150,13 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
         _print_problems(status, out)
         return _EXIT_REFUSED
     stages = status.data.get("stages") or {}
+    decisions = dict(decisions or {})
+    problems = _decision_problems(root, stages, decisions)
+    if problems:
+        print("decisions: refused", file=out)
+        for line in problems:
+            print(f"  {line}", file=out)
+        return _EXIT_REFUSED
     gate_failed = False
     for name in _stage_order(root, stages):
         info = stages[name]
@@ -112,14 +178,24 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
                                      "--accept-inconclusive to accept an INCONCLUSIVE outcome, or add data.")
             decision = {"accept_inconclusive": True}
         elif needs == "confirm_metric":
+            choices = plan.data.get("choices")
+            if metric is not None:
+                why = _metric_problem(metric, choices)
+                if why:
+                    print(f"{name}: refused", file=out)
+                    print(f"  {why}", file=out)
+                    return _EXIT_REFUSED
+            chosen = dict(metric) if metric is not None else {}
             if (root / "trust" / "keeper.json").exists():
                 keeper = True
-                decision = {"metric_confirmed": True}
+                decision = {"metric_confirmed": True, **chosen}
             elif ask is None:
                 return _needs_person(out, name, summary,
                                      "Run `gatedtrain-agent do` at a terminal to confirm the metric.")
             else:
                 print(summary, file=out)
+                if metric is not None:
+                    _print_chosen_metric(metric, choices, out)
                 try:
                     answer = ask("Type yes to confirm this metric: ")
                 except (EOFError, KeyboardInterrupt):
@@ -127,9 +203,11 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
                     return _needs_person(out, name, "", "No answer: nothing was confirmed.")
                 if answer.strip() != "yes":
                     return _needs_person(out, name, "", "The metric was not confirmed.")
-                decision = {"metric_confirmed": True}
+                decision = {"metric_confirmed": True, **chosen}
         elif needs:
             return _needs_person(out, name, summary, value=str(needs))
+        elif name in decisions:
+            decision = dict(decisions[name])
         args = ["project", "run", str(root), name]
         path: Path | None = None
         env: Envelope | None = None

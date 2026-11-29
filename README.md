@@ -62,6 +62,14 @@ gatedtrain-agent do <root>
 gatedtrain-agent do <root> --goal "..." --data data.jsonl --pipeline pipeline.yaml [--keeper <socket>] [--gpu-hours N]
 ```
 
+`--scorer NAME [--scorer-param KEY=NUMBER ...] [--margin X]` sets the deciding metric of the `preregister` decision
+(default: the plan's, the library's `exact_match` with margin 0). It is your choice as the person: with a terminal the
+metric is printed in gatedtrain's own words and you type `yes`; with a keeper project the same decision file goes to
+`gatedtrain keeper confirm`, which shows the sentence for it. `--decisions FILE` takes a JSON object `{stage: decision}`
+that you write: each decision goes to that stage when it runs (a pack's `decision_schema`, such as the text-task pack's
+base, method, learning rate and budget). `metric_confirmed`, `accept_inconclusive` and `rerun` are refused there, and so
+is any trust stage (`intake_seal`, `preregister`, `evaluate_sealed`, `gate`, `report`).
+
 With `--goal`, `--data` and `--pipeline` (all three, or none) it creates the project first. Then it runs every stage
 that is not done, in the order of `<root>/pipeline.yaml`, with the plan's defaults, and prints one line per stage. A
 last `project report` prints the report path and the gate status.
