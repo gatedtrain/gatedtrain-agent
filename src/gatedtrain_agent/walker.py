@@ -4,6 +4,8 @@ wherever a person is needed."""
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -21,10 +23,24 @@ EXIT_INTERRUPTED = 130
 
 
 def _decision_file(root: Path, stage: str, decision: dict) -> Path:
+    """The stage's decision file, created fresh: an old file or a planted link is removed first and the new file is
+    made with O_EXCL | O_NOFOLLOW, so a write never goes through a link."""
     path = root / "agent" / "decisions" / f"{stage}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(decision), encoding="utf-8")
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(decision))
     return path
+
+
+def _plain(text: object) -> str:
+    """Text of a pack or a plan that is printed back, with control characters (escape sequences, line breaks) written
+    as `\\xNN`, so it cannot forge a line or move the cursor."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda m: f"\\x{ord(m.group(0)):02x}", str(text))
 
 
 def _stage_order(root: Path, stages: dict) -> list[str]:
@@ -68,7 +84,7 @@ def _finish(client: Client, root: Path, out: TextIO, gate_failed: bool) -> int:
 def _needs_person(out: TextIO, name: str, summary: str, *lines: str, value: str | None = None) -> int:
     print(f"{name}: needs a person" + (f" ({value})" if value else ""), file=out)
     if summary:
-        print(f"  {summary}", file=out)
+        print(f"  {_plain(summary)}", file=out)
     for line in lines:
         print(f"  {line}", file=out)
     return EXIT_NEEDS_PERSON
@@ -85,13 +101,13 @@ PERSON_ONLY_KEYS = frozenset({"metric_confirmed", "accept_inconclusive", "rerun"
 TRUST_STAGE_TYPES = frozenset({"intake_seal", "preregister", "evaluate_sealed", "gate", "report"})
 
 
-def _stage_types(root: Path) -> dict[str, str]:
-    """`{stage name: stage type}` from the project's own pipeline.yaml (empty when unreadable)."""
+def _stage_types(root: Path) -> dict[str, str] | None:
+    """`{stage name: stage type}` from the project's own pipeline.yaml; None when it cannot be read."""
     try:
         raw = yaml.safe_load((root / "pipeline.yaml").read_text(encoding="utf-8"))
         return {s["name"]: s.get("stage", s["name"]) for s in raw["stages"] if isinstance(s, dict) and "name" in s}
     except (OSError, yaml.YAMLError, KeyError, TypeError):
-        return {}
+        return None
 
 
 def _decision_problems(root: Path, stages: dict, decisions: Mapping[str, Any]) -> list[str]:
@@ -99,10 +115,13 @@ def _decision_problems(root: Path, stages: dict, decisions: Mapping[str, Any]) -
     is not an object, a person-only key."""
     types = _stage_types(root)
     out: list[str] = []
+    if types is None and decisions:
+        return ["--decisions needs the project's pipeline.yaml to tell trust stages from the others, and it cannot "
+                "be read"]
     for name, decision in decisions.items():
         if name not in stages:
             out.append(f"--decisions names {name!r}, which is not a stage of this project")
-        elif name in TRUST_STAGE_TYPES or types.get(name) in TRUST_STAGE_TYPES:
+        elif name in TRUST_STAGE_TYPES or (types or {}).get(name) in TRUST_STAGE_TYPES:
             out.append(f"--decisions names the trust stage {name!r}: its decision is the person's (use --scorer, "
                        "--margin and the typed confirmation)")
         if not isinstance(decision, dict):
@@ -123,14 +142,45 @@ def _metric_problem(metric: Mapping[str, Any], choices: Any) -> str | None:
     return None
 
 
-def _print_chosen_metric(metric: Mapping[str, Any], choices: dict, out: TextIO) -> None:
+def _chosen_metric_lines(metric: Mapping[str, Any], choices: dict) -> list[str]:
     """The metric the person chose on the command line, in gatedtrain's own words for the scorer. The plan sentence
-    above it was written for the default metric and does not describe this choice."""
+    shown with it was written for the default metric and does not describe this choice."""
     params = metric.get("scorer_params") or {}
-    print(f"Chosen metric (from your command line): {metric['scorer']}: {choices['available_scorers'][metric['scorer']]}"
-          + (f"; parameters {json.dumps(params, sort_keys=True)}" if params else "")
-          + (f"; margin {metric['margin']:g}" if "margin" in metric else ""), file=out)
-    print("The plan sentence above does not describe this choice; the registration will use it.", file=out)
+    return [f"Chosen metric (from your command line): {_plain(metric['scorer'])}: "
+            f"{_plain(choices['available_scorers'][metric['scorer']])}"
+            + (f"; parameters {json.dumps(params, sort_keys=True)}" if params else "")
+            + (f"; margin {metric['margin']:g}" if "margin" in metric else ""),
+            "The plan sentence does not describe this choice; the registration will use it."]
+
+
+def _registration_mismatch(root: Path, env: Envelope, metric: Mapping[str, Any] | None) -> str | None:
+    """None when the registration `preregister` wrote carries the metric the person confirmed (the one on the command
+    line, else the default: exact_match, no parameters, margin 0); else why not. A registration that cannot be read
+    from the result is reported unchecked, not passed silently."""
+    outputs = (env.data or {}).get("outputs")
+    ref = outputs.get("registration") if isinstance(outputs, dict) else None
+    rel = ref.get("path") if isinstance(ref, dict) else None
+    if not isinstance(rel, str) or os.path.isabs(rel) or ".." in Path(rel).parts:
+        return "unchecked"
+    want = dict(metric or {})
+    try:
+        art = json.loads((root / rel).read_text(encoding="utf-8"))
+        digest = str(art["hash"]).removeprefix("sha256:")
+        full = json.loads((root / "trust" / "registrations" / f"{digest}.json").read_text(encoding="utf-8"))
+        entry = full["evaluators"][0]
+        params = entry.get("params") or {}
+        scorer = art["scorer"]
+        margin = art["margin"]
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return "unchecked"
+    expected_params = want.get("scorer_params") or {}
+    ok = (scorer == want.get("scorer", "exact_match") and margin == want.get("margin", 0.0)
+          and isinstance(params, dict)
+          and all(params.get(k, 0.0) == expected_params.get(k, 0.0) for k in set(params) | set(expected_params)))
+    if ok:
+        return None
+    return (f"the registration (scorer {_plain(scorer)}, parameters {json.dumps(params, sort_keys=True)}, margin "
+            f"{_plain(margin)}) differs from what you confirmed: stop, and check {root}/agent/decisions")
 
 
 def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
@@ -158,6 +208,8 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
             print(f"  {line}", file=out)
         return _EXIT_REFUSED
     gate_failed = False
+    metric_used = False
+    used_decisions: set[str] = set()
     for name in _stage_order(root, stages):
         info = stages[name]
         if isinstance(info, dict) and info.get("status") == "done":
@@ -171,6 +223,7 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
         summary = plan.data.get("summary", "")
         decision: dict | None = None
         keeper = False
+        confirms_metric = needs == "confirm_metric"
         if needs == "data_too_small":
             if not accept_inconclusive:
                 return _needs_person(out, name, summary,
@@ -193,9 +246,10 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
                 return _needs_person(out, name, summary,
                                      "Run `gatedtrain-agent do` at a terminal to confirm the metric.")
             else:
-                print(summary, file=out)
+                print(_plain(summary), file=out)
                 if metric is not None:
-                    _print_chosen_metric(metric, choices, out)
+                    for line in _chosen_metric_lines(metric, choices):
+                        print(line, file=out)
                 try:
                     answer = ask("Type yes to confirm this metric: ")
                 except (EOFError, KeyboardInterrupt):
@@ -208,6 +262,9 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
             return _needs_person(out, name, summary, value=str(needs))
         elif name in decisions:
             decision = dict(decisions[name])
+            used_decisions.add(name)
+        if confirms_metric:
+            metric_used = metric is not None
         args = ["project", "run", str(root), name]
         path: Path | None = None
         env: Envelope | None = None
@@ -238,15 +295,33 @@ def walk(client: Client, root: Path, *, accept_inconclusive: bool = False,
             continue
         if not env.ok:
             if keeper and any(p.get("rule") == "AN-18" for p in env.problems):
-                again = (["Then run `gatedtrain-agent do` again with the same --scorer, --scorer-param and --margin."]
-                         if metric is not None else [])
-                return _needs_person(out, name, summary, *env.problem_lines(),
+                chosen_lines = _chosen_metric_lines(metric, plan.data.get("choices")) if metric is not None else [
+                    "No metric was chosen on the command line: the decision file holds the DEFAULT metric "
+                    "(exact_match, margin 0)."]
+                again = ["Then run `gatedtrain-agent do` again with the same --scorer, --scorer-param and --margin "
+                         "(without them the default metric is sent and the keeper refuses what you confirmed)."]
+                return _needs_person(out, name, _plain(summary), *env.problem_lines(), *chosen_lines,
                                      "The keeper must confirm this metric. Run:",
-                                     f"gatedtrain keeper confirm {root} --decision {path}", *again)
+                                     f"gatedtrain keeper confirm {shlex.quote(str(root))} --decision "
+                                     f"{shlex.quote(str(path))}", *again)
             print(f"{name}: refused", file=out)
             _print_problems(env, out)
             return _EXIT_REFUSED
+        if confirms_metric:
+            why = _registration_mismatch(root, env, metric)
+            if why == "unchecked":
+                print(f"{name}: done (the registration could not be compared with the confirmed metric)", file=out)
+                continue
+            if why:
+                print(f"{name}: refused", file=out)
+                print(f"  {why}", file=out)
+                return _EXIT_REFUSED
         print(f"{name}: {'reused' if env.data.get('reused') else 'done'}", file=out)
+    if metric is not None and not metric_used:
+        print("metric flags ignored: no stage asked for the metric (preregister is already done)", file=out)
+    unused = sorted(set(decisions) - used_decisions)
+    if unused:
+        print(f"--decisions entries not used: {', '.join(unused)} (the stage is done or needs a person)", file=out)
     return _finish(client, root, out, gate_failed)
 
 

@@ -51,10 +51,10 @@ All paths are absolute. A relative or missing `root` is refused.
     (never you): `gatedtrain keeper confirm <root>
     --decision <root>/agent/decisions/<stage>.json`. After they say they did, call `stage_run` again.
 - The deciding metric (scorer, its parameters and the margin) is the person's choice, never yours: ask for it and
-  pass nothing else. The plan's sentence describes the default metric, so with a chosen one tell the person to run
-  `gatedtrain-agent do <root> --scorer NAME [--scorer-param KEY=NUMBER] [--margin X]`, or confirm through
-  `keeper confirm` with the decision file that holds it. Choices a pack lists in a plan's `decision_schema` (base,
-  method, learning rate, budget) are yours within the listed values: pass them as that stage's `decision`.
+  pass nothing else (never the person's to guess). The plan's sentence describes the default metric and `keeper
+  confirm` shows no scorer parameters, so the person runs `gatedtrain-agent do <root> --scorer NAME [--scorer-param KEY=NUMBER] [--margin X]`
+  themselves and reads what it prints. Choices in a plan's `decision_schema` (base, method, learning rate, budget)
+  are yours within the listed values: pass them as that stage's `decision`.
 - `needs_user` is `data_too_small`: the data is too small for a conclusive test. Ask the person whether to accept an
   inconclusive result. Pass `accept_inconclusive` only after their explicit yes.
 - A refusal about the budget (GPU hours) goes to the person. Do not look for a way around it or raise the budget.

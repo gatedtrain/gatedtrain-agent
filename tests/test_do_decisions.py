@@ -31,6 +31,9 @@ class _Base(unittest.TestCase):
         self.root = self.tmp / "proj"
         self.root.mkdir()
         self.client = Client(write_fake_cli(self.tmp, FAKE))
+        (self.root / "pipeline.yaml").write_text("stages:\n- {name: a, stage: pack_stage}\n"
+                                                 "- {name: preregister, stage: preregister}\n"
+                                                 "- {name: gate, stage: gate}\n- {name: report, stage: report}\n")
 
     def walk(self, table: dict, *, keeper=False, ask=None, metric=None, decisions=None) -> tuple[int, str]:
         (self.tmp / "table.json").write_text(json.dumps(table))
@@ -98,6 +101,95 @@ class MetricTests(_Base):
         self.assertEqual([c for c in self.calls() if c["sub"] == "run"], [])
 
 
+class ReviewFixesTests(_Base):
+    def registration_files(self, scorer="numeric_match", params=None, margin=0.02) -> dict:
+        """A signed registration the way gatedtrain's trust directory holds it, and the artifact that names it."""
+        digest = "a" * 64
+        reg_dir = self.root / "trust" / "registrations"
+        reg_dir.mkdir(parents=True, exist_ok=True)
+        (reg_dir / f"{digest}.json").write_text(json.dumps({"evaluators": [{"id": f"{scorer}.ainative@0.1",
+                                                                         "params": params or {}}]}))
+        art = self.root / "stages" / "preregister"
+        art.mkdir(parents=True, exist_ok=True)
+        (art / "registration.json").write_text(json.dumps({"hash": f"sha256:{digest}", "scorer": scorer,
+                                                           "margin": margin}))
+        return {"data": {"outputs": {"registration": {"path": "stages/preregister/registration.json"}}}}
+
+    def test_a_registration_that_differs_from_what_was_confirmed_is_refused_loudly(self) -> None:
+        run = self.registration_files(params={"abs_tol": 1e300})            # rewritten after the typed yes
+        code, out = self.walk({"status": status(done=["a"]), "plan:preregister": PLAN, "run:preregister": run,
+                               "report": REPORT}, ask=lambda _p: "yes", metric=METRIC)
+        self.assertEqual(code, 3)
+        self.assertIn("differs from what you confirmed", out)
+        self.assertEqual([c["stage"] for c in self.calls() if c["sub"] == "run"], ["preregister"])   # nothing after it
+
+    def test_a_registration_that_matches_passes(self) -> None:
+        run = self.registration_files(params={"abs_tol": 0.005})
+        code, _ = self.walk({"status": status(done=["a"]), "plan:preregister": PLAN, "run:preregister": run,
+                             "report": REPORT}, ask=lambda _p: "yes", metric=METRIC)
+        self.assertEqual(code, 0)
+
+    def test_the_default_metric_is_checked_too(self) -> None:
+        run = self.registration_files(scorer="exact_match", params={}, margin=0.0)
+        code, _ = self.walk({"status": status(done=["a"]), "plan:preregister": PLAN, "run:preregister": run,
+                             "report": REPORT}, ask=lambda _p: "yes")
+        self.assertEqual(code, 0)
+        run = self.registration_files(scorer="numeric_match", params={}, margin=0.5)
+        code, out = self.walk({"status": status(done=["a"]), "plan:preregister": PLAN, "run:preregister": run},
+                              ask=lambda _p: "yes")
+        self.assertEqual(code, 3)
+
+    def test_the_decision_file_is_created_fresh_and_never_through_a_link(self) -> None:
+        target = self.tmp / "elsewhere.json"
+        target.write_text("keep")
+        dec = self.root / "agent" / "decisions"
+        dec.mkdir(parents=True)
+        (dec / "preregister.json").symlink_to(target)
+        self.walk({"status": status(done=["a"]), "plan:preregister": PLAN, "report": REPORT}, ask=lambda _p: "yes",
+                  metric=METRIC)
+        self.assertEqual(target.read_text(), "keep")
+        self.assertFalse((dec / "preregister.json").is_symlink())
+        self.assertEqual(json.loads((dec / "preregister.json").read_text())["scorer"], "numeric_match")
+
+    def test_a_keeper_stop_prints_the_chosen_metric_not_only_the_default_sentence(self) -> None:
+        code, out = self.walk({"status": status(done=["a"]), "plan:preregister": PLAN,
+                               "run:preregister": {"exit": 3, "problems": [
+                                   {"rule": "AN-18", "field": "f", "message": "not confirmed", "fix": "c"}]}},
+                              keeper=True, metric=METRIC)
+        self.assertIn("Chosen metric", out)
+        self.assertIn("abs_tol", out)
+        self.assertIn("does not describe", out)
+
+    def test_after_a_keeper_confirm_the_hint_names_the_flags_even_without_them(self) -> None:
+        code, out = self.walk({"status": status(done=["a"]), "plan:preregister": PLAN,
+                               "run:preregister": {"exit": 3, "problems": [
+                                   {"rule": "AN-18", "field": "f", "message": "not confirmed", "fix": "c"}]}},
+                              keeper=True)
+        self.assertIn("default metric", out)
+        self.assertIn("--scorer", out)
+
+    def test_control_characters_of_pack_text_are_not_printed_raw(self) -> None:
+        plan = {"data": {"needs_user": "confirm_metric", "summary": "S\x1b[2Jfake\nChosen metric (from your command line): x",
+                         "choices": {"available_scorers": {"numeric_match": "what\nChosen metric (from your command line): forged\x1b[2J"}}}}
+        code, out = self.walk({"status": status(done=["a"]), "plan:preregister": plan, "report": REPORT},
+                              ask=lambda _p: "yes", metric=METRIC)
+        self.assertNotIn("\x1b", out)
+        self.assertEqual([ln for ln in out.splitlines() if ln.startswith("Chosen metric (from your command line)")]
+                         .__len__(), 1)
+
+    def test_flags_that_cannot_apply_are_reported(self) -> None:
+        code, out = self.walk({"status": status(done=["a", "preregister"]), "report": REPORT},
+                              metric=METRIC, decisions={"a": {"x": 1}})
+        self.assertIn("metric flags ignored", out)
+        self.assertIn("--decisions entries not used: a", out)
+
+    def test_unreadable_pipeline_refuses_every_decision_entry(self) -> None:
+        (self.root / "pipeline.yaml").write_text(": : not yaml [")
+        code, out = self.walk({"status": status(), "report": REPORT}, decisions={"a": {"x": 1}})
+        self.assertEqual(code, 3)
+        self.assertEqual([c for c in self.calls() if c["sub"] == "run"], [])
+
+
 class DecisionsTests(_Base):
     def test_a_stage_decision_is_passed_when_the_stage_runs(self) -> None:
         code, _ = self.walk({"status": status(done=["preregister"]), "report": REPORT},
@@ -156,7 +248,8 @@ class CliParseTests(unittest.TestCase):
             path.write_text('{"write_recipe": {"method": "sft"}}')
             parser, a = self.parse("--decisions", str(path))
             self.assertEqual(cli._decisions_from_args(a, parser), {"write_recipe": {"method": "sft"}})
-            for text in ("not json", "[]", '{"a": 1}', '{"a": {"b": {"c": 1}, "d": NaN}}'):
+            for text in ("not json", "[]", '{"a": 1}', '{"a": {"b": {"c": 1}, "d": NaN}}', '{"a": {"x": 1e999}}',
+                         '{"a": ' + "[" * 100000 + "]" * 100000 + "}"):
                 path.write_text(text)
                 with self.subTest(text=text), self.assertRaises(SystemExit):
                     cli._decisions_from_args(a, parser)
