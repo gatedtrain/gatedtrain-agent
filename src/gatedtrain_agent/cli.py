@@ -67,6 +67,8 @@ def _metric_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser)
             parser.error(f"--scorer-param {item!r} is not KEY=NUMBER")
         if key in params:
             parser.error(f"--scorer-param {key} is given twice")
+        if "_" in value:
+            parser.error(f"--scorer-param {key} is not a plain number")
         params[key] = _number(value, f"--scorer-param {key}", parser)
     if params:
         metric["scorer_params"] = params
@@ -79,13 +81,21 @@ def _no_constant(name: str):
     raise ValueError(f"{name} is not JSON")
 
 
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("a number outside the double range")
+    return value
+
+
 def _decisions_from_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict | None:
     """The `--decisions` document: a JSON object of objects (no NaN or Infinity); None without the option."""
     if args.decisions is None:
         return None
     try:
-        doc = json.loads(Path(args.decisions).read_text(encoding="utf-8"), parse_constant=_no_constant)
-    except (OSError, ValueError):
+        doc = json.loads(Path(args.decisions).read_text(encoding="utf-8"), parse_constant=_no_constant,
+                         parse_float=_finite_float)
+    except (OSError, ValueError, RecursionError):
         parser.error("--decisions is not a readable JSON file")
     if not isinstance(doc, dict) or not all(isinstance(v, dict) for v in doc.values()):
         parser.error("--decisions must hold one JSON object whose values are objects: {stage: decision}")
