@@ -45,7 +45,7 @@ The package is not on PyPI yet. Install it from this repository at a release tag
 the `gatedtrain` you use:
 
 ```sh
-pip install "gatedtrain-agent @ git+https://github.com/gatedtrain/gatedtrain-agent@v0.2.0"
+pip install "gatedtrain-agent @ git+https://github.com/gatedtrain/gatedtrain-agent@v0.2.1"
 ```
 
 This installs `gatedtrain>=0.8,<0.9`, the MCP Python SDK (`mcp>=2.3,<3`) and `pyyaml>=6`.
@@ -230,6 +230,27 @@ Cooperative, that is, kept by what this package does and not enforced against a 
   terminated), releases the lock and exits 130 with a one-line message.
 
 ## Changes
+
+### 0.2.1
+
+`do` carries the person's choices to the stages; the MCP server is unchanged, and the pin stays `gatedtrain>=0.8,<0.9`.
+
+- `do --scorer NAME [--scorer-param KEY=NUMBER] [--margin X]`: the deciding metric, part of the `preregister` decision.
+  With a terminal the walker prints the chosen metric in gatedtrain's own words and the person types `yes`; for a keeper
+  project the same decision file goes to `gatedtrain keeper confirm`, and the stop message names the chosen metric.
+- `do --decisions FILE`: a JSON object `{stage: decision}` written by the person; each decision is passed to its stage
+  (for example a pack's base, method, learning rate and budget). `metric_confirmed`, `accept_inconclusive`, `rerun` and
+  every trust stage are refused there. The options are refused with `--campaign`.
+- After `preregister` on a project without a keeper, the registration is compared with the confirmed metric and a
+  mismatch is refused; the decision file is created fresh; flags that cannot apply are reported. The skill text says
+  the metric is the person's choice.
+- Used for real in the GPU end-to-end runs of the text-task scenario pack (GRPO and SFT, same-user keeper).
+- Known limits: for a keeper project the comparison of the registered and the confirmed metric cannot read the signed
+  registration, so it reports "could not be compared" (the keeper's AN-18 match is what protects there); `gatedtrain
+  keeper confirm` shows the same plan sentence whatever the scorer parameters and margin are, so a person confirming
+  through it does not see them (a framework design defect, still open); a same-user keeper does not seal anything from
+  an agent running as the same user. The `GATEDTRAIN_EXT_*` variables stay as they are; their removal is scheduled for
+  gatedtrain 0.9.0 and is not part of this release.
 
 ### 0.2.0
 

@@ -1,4 +1,4 @@
-"""Release metadata of 0.2.0 stays consistent: the version, the gatedtrain pin, the CI references and the README.
+"""Release metadata of 0.2.1 stays consistent: the version, the gatedtrain pin, the CI references and the README.
 
 These read the repository's own files (they are not part of the wheel), so each test skips with a message when run
 from an installed copy.
@@ -14,7 +14,7 @@ from pathlib import Path
 import gatedtrain_agent
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 PIN = "gatedtrain>=0.8,<0.9"
 
 
@@ -45,8 +45,9 @@ class ReleaseTest(unittest.TestCase):
     def test_readme_names_the_pin_the_install_tag_and_the_release_notes(self) -> None:
         text = _read("README.md")
         self.assertIn(f"`{PIN}`", text)
-        self.assertIn("gatedtrain-agent@v0.2.0", text)
-        self.assertRegex(text, r"(?m)^### 0\.2\.0$")
+        self.assertIn("gatedtrain-agent@v0.2.1", text)
+        self.assertRegex(text, r"(?m)^### 0\.2\.1$")
+        self.assertLess(text.index("### 0.2.1"), text.index("### 0.2.0"))
         self.assertLess(text.index("### 0.2.0"), text.index("### 0.1.1"))
         # No stale statements about the old pin, the old tag or the old test setup.
         for stale in ("gatedtrain>=0.5,<0.6", "still names 0.5", "v0.5.0", "gatedtrain==0.5.0", "gatedtrain-agent@v0.1.1"):
