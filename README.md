@@ -41,15 +41,29 @@ package runs them for the person:
 
 ## Install
 
-The package is not on PyPI yet. Install it from this repository at a release tag, into the environment that holds
-the `gatedtrain` you use:
+The package is **not on PyPI** (and neither is any scenario pack). Install it from this repository at a release tag,
+into the environment that holds the `gatedtrain` you use. The line needs Python 3.12 or 3.13 (3.14 or later finds no
+`gatedtrain` release) and `git` must be installed, because pip runs it. From nothing, in a new virtual environment:
 
 ```sh
-pip install "gatedtrain-agent @ git+https://github.com/gatedtrain/gatedtrain-agent@v0.2.1"
+python3.12 -m venv .venv                      # or python3.13
+. .venv/bin/activate
+python -m pip install "gatedtrain-agent @ git+https://github.com/gatedtrain/gatedtrain-agent@v0.2.1"
+gatedtrain-agent --help                       # lists do, mcp and skill-path
+python -m pip show gatedtrain-agent           # the installed version
 ```
 
-This installs `gatedtrain>=0.8,<0.9`, the MCP Python SDK (`mcp>=2.3,<3`) and `pyyaml>=6`.
-CPython 3.12 or 3.13, Linux.
+This installs `gatedtrain>=0.8,<0.9` from PyPI, the MCP Python SDK (`mcp>=2.3,<3`) and `pyyaml>=6`. The command has no
+`--version`; `pip show` is how to read the version. CPython 3.12 or 3.13, Linux.
+
+- **Stock Ubuntu or Debian:** `python3.12 -m venv .venv` can fail with "ensurepip is not available". The fix needs an
+  administrator once: `sudo apt install python3.12-venv`, then `rm -rf .venv` (the failed attempt left a broken one)
+  and the command again. Without one, use uv: `uv venv --python 3.12 .venv`, activate it, and install with
+  `uv pip install "gatedtrain-agent @ git+https://github.com/gatedtrain/gatedtrain-agent@v0.2.1"` (`uv venv` makes
+  an environment without pip, so a bare `pip` there is the system's and is refused). The steps are explained in the
+  [gatedtrain README](https://github.com/gatedtrain/gatedtrain#install).
+- **A scenario pack** such as `gatedtrain-pack-text-task` goes into the same environment, from its own tag, with the
+  line in its own README.
 
 The drivers run `python -m gatedtrain` with their own interpreter. To use another command, set
 `GATEDTRAIN_AGENT_CLI` to a JSON array of strings, the argv prefix, for example `["/opt/venv/bin/gatedtrain"]`. Any
@@ -69,6 +83,15 @@ metric is printed in gatedtrain's own words and you type `yes`; with a keeper pr
 that you write: each decision goes to that stage when it runs (a pack's `decision_schema`, such as the text-task pack's
 base, method, learning rate and budget). `metric_confirmed`, `accept_inconclusive` and `rerun` are refused there, and so
 is any trust stage (`intake_seal`, `preregister`, `evaluate_sealed`, `gate`, `report`).
+
+For example, the text-task pack has no default training method, so `do` stops at `write_recipe` until you choose one.
+Write the choice as a file and pass it:
+
+```sh
+echo '{"write_recipe": {"method": "sft"}}' > decisions.json
+gatedtrain-agent do <root> --goal "..." --data data.jsonl --pipeline pipeline.yaml --keeper <socket> \
+    --scorer normalised_match --margin 0 --decisions decisions.json
+```
 
 With `--goal`, `--data` and `--pipeline` (all three, or none) it creates the project first. Then it runs every stage
 that is not done, in the order of `<root>/pipeline.yaml`, with the plan's defaults, and prints one line per stage. A
@@ -230,6 +253,12 @@ Cooperative, that is, kept by what this package does and not enforced against a 
   terminated), releases the lock and exits 130 with a one-line message.
 
 ## Changes
+
+### Unreleased
+
+Documentation only. The Install section gives the whole path from nothing (virtual environment, the git-tag line, the
+stock Ubuntu `python3.12-venv` case, the uv route, `git` as a prerequisite, `pip show` for the version because there is
+no `--version`), and `do` shows the decisions file the text-task pack needs (`method`). The package is not on PyPI.
 
 ### 0.2.1
 
